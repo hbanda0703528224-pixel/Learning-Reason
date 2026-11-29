@@ -131,11 +131,11 @@ dependencies {
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
-  // implementation(libs.firebase.firestore)
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
+  implementation(libs.firebase.firestore)
+  implementation(libs.firebase.auth)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
@@ -147,8 +147,14 @@ dependencies {
   // implementation(libs.retrofit)
 
   // Decompiler & Smali engine
-  implementation(libs.jadx.core)
-  implementation(libs.jadx.dex.input)
+  implementation(libs.jadx.core) {
+    exclude(group = "com.google.protobuf", module = "protobuf-java")
+    exclude(group = "com.android.tools.build", module = "aapt2-proto")
+  }
+  implementation(libs.jadx.dex.input) {
+    exclude(group = "com.google.protobuf", module = "protobuf-java")
+    exclude(group = "com.android.tools.build", module = "aapt2-proto")
+  }
   implementation(libs.smali)
   implementation(libs.baksmali)
 

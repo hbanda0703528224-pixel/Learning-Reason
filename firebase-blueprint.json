@@ -1,0 +1,133 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated learner profile synced across Android and PC.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the signed-in user."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Google Sign-In."
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified email address from Google Sign-In."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile photo URL."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["ny", "en"],
+          "description": "Preferred UI and AI explanation language code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "displayName", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "CloudStudySession": {
+      "title": "CloudStudySession",
+      "description": "Decompiled Smali-to-Java study session and AI Tutor notes saved per user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Original file or snippet name (e.g. Check.smali or classes.dex)."
+        },
+        "sourceFormat": {
+          "type": "string",
+          "enum": ["SMALI", "DEX", "APK", "RAW_SMALI"],
+          "description": "Original input format."
+        },
+        "className": {
+          "type": "string",
+          "description": "Full JVM/Java class name inspected."
+        },
+        "simpleName": {
+          "type": "string",
+          "description": "Short class name."
+        },
+        "packageName": {
+          "type": "string",
+          "description": "Package name of the class."
+        },
+        "classCount": {
+          "type": "integer",
+          "description": "Total classes present in the decompiled source."
+        },
+        "findingsCount": {
+          "type": "integer",
+          "description": "Hidden obfuscation/reflection/crypto findings detected in this class."
+        },
+        "smaliCode": {
+          "type": "string",
+          "description": "Smali source text for offline/cross-device study."
+        },
+        "javaCode": {
+          "type": "string",
+          "description": "Decompiled Java source output."
+        },
+        "aiNotes": {
+          "type": "string",
+          "description": "Optional saved AI Tutor explanation text."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session was saved (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session was updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "fileName",
+        "sourceFormat",
+        "className",
+        "simpleName",
+        "packageName",
+        "classCount",
+        "findingsCount",
+        "smaliCode",
+        "javaCode",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private learner profile keyed by authenticated userId."
+    },
+    "/users/{userId}/studySessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/CloudStudySession"
+      },
+      "description": "Private cloud-synced Smali/Java study sessions and AI notes owned by userId."
+    }
+  }
+}

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -140,6 +141,7 @@ fun InspectorScreen(
     onShareJava: (DecompiledClassItem) -> Unit,
     onExportJava: (DecompiledClassItem) -> Unit,
     onExportTxt: (DecompiledClassItem) -> Unit,
+    onSaveToCloud: (DecompiledClassItem) -> Unit,
     onExplainWithAi: (AiTutorFocus, String, Boolean) -> Unit,
     onCopyAiText: (String) -> Unit,
     onOpenCombinedBatch: () -> Unit,
@@ -277,6 +279,15 @@ fun InspectorScreen(
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text(strings.saveCloudChip) },
+                                    leadingIcon = { Icon(Icons.Filled.CloudUpload, contentDescription = null) },
+                                    enabled = !uiState.isSavingToCloud,
+                                    onClick = {
+                                        showSaveShareMenu = false
+                                        onSaveToCloud(activeClass)
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text(strings.shareAction) },
                                     leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
                                     onClick = {
@@ -401,6 +412,7 @@ fun InspectorScreen(
                             onShareJava = { onShareJava(activeClass) },
                             onExportJava = { onExportJava(activeClass) },
                             onExportTxt = { onExportTxt(activeClass) },
+                            onSaveToCloud = { onSaveToCloud(activeClass) },
                             onExplainWithAi = onExplainWithAi,
                             onCopyAiText = onCopyAiText,
                             onOpenCombinedBatch = onOpenCombinedBatch,
@@ -478,6 +490,7 @@ private fun InspectorLoadedContent(
     onShareJava: () -> Unit,
     onExportJava: () -> Unit,
     onExportTxt: () -> Unit,
+    onSaveToCloud: () -> Unit,
     onExplainWithAi: (AiTutorFocus, String, Boolean) -> Unit,
     onCopyAiText: (String) -> Unit,
     onOpenCombinedBatch: () -> Unit,
@@ -625,6 +638,33 @@ private fun InspectorLoadedContent(
                             )
                         },
                         modifier = Modifier.testTag("toolbar_explain_ai_chip")
+                    )
+
+                    AssistChip(
+                        onClick = onSaveToCloud,
+                        enabled = !uiState.isSavingToCloud,
+                        label = {
+                            Text(
+                                text = strings.saveCloudChip,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        },
+                        leadingIcon = {
+                            if (uiState.isSavingToCloud) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudUpload,
+                                    contentDescription = strings.saveCloudChip,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("save_cloud_chip")
                     )
 
                     if (uiState.activeTab == InspectorTab.JAVA || uiState.activeTab == InspectorTab.SMALI) {

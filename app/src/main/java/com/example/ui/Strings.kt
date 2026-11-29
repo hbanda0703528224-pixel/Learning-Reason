@@ -113,7 +113,22 @@ data class AppStrings(
     val saveTxtChip: String,
     val saveTxtSuccess: String,
     val saveTxtError: String,
-    val saveShareMenuDesc: String
+    val saveShareMenuDesc: String,
+    val authTitle: String,
+    val authSubtitle: String,
+    val authFeatureSync: String,
+    val authFeatureAi: String,
+    val authFeaturePrivate: String,
+    val authGoogleButton: String,
+    val authSigningInText: String,
+    val signOutLabel: String,
+    val saveCloudChip: String,
+    val savedCloudSuccess: String,
+    val savedCloudError: String,
+    val cloudSessionsTitle: String,
+    val noCloudSessionsText: String,
+    val cloudAiNotesBadge: String,
+    val cloudSyncingText: String
 )
 
 object LocalizedStrings {
@@ -229,7 +244,22 @@ object LocalizedStrings {
             saveTxtChip = "Sungani .txt",
             saveTxtSuccess = "Fayilo ya .txt yasungidwa kuti mukaphunzire!",
             saveTxtError = "Zakanika kusunga fayilo ya .txt.",
-            saveShareMenuDesc = "Sungani kapena Tumizani"
+            saveShareMenuDesc = "Sungani kapena Tumizani",
+            authTitle = "Lowani ku Learning Reason",
+            authSubtitle = "Sungani ma code a Smali/Java ndi zophunzira za AI pa akaunti yanu ya Google kuti muzitsegula pa foni kapena pa PC nthawi iliyonse.",
+            authFeatureSync = "Cloud Sync pakati pa Android ndi PC",
+            authFeatureAi = "Sungani mafotokozedwe a AI Tutor pa class iliyonse",
+            authFeaturePrivate = "Chitetezo chazidziwitso: akaunti yanu yokha ndiyo imawona",
+            authGoogleButton = "Lowani ndi Google",
+            authSigningInText = "Ikulowa...",
+            signOutLabel = "Tulukani",
+            saveCloudChip = "Sungani ku Cloud",
+            savedCloudSuccess = "Zasungidwa ku Cloud!",
+            savedCloudError = "Zakanika kusunga ku Cloud.",
+            cloudSessionsTitle = "Zosungidwa ku Cloud",
+            noCloudSessionsText = "Palibe zosungidwa ku Cloud pano. Dinani 'Sungani ku Cloud' mu Inspector kuti musunge code ya Java, Smali, ndi AI Notes.",
+            cloudAiNotesBadge = "AI Notes",
+            cloudSyncingText = "Ikugwirizanitsa ndi Cloud..."
         )
 
         AppLanguage.ENGLISH -> AppStrings(
@@ -343,7 +373,22 @@ object LocalizedStrings {
             saveTxtChip = "Save .txt",
             saveTxtSuccess = "Saved .txt study file!",
             saveTxtError = "Unable to save .txt file.",
-            saveShareMenuDesc = "Save or Share"
+            saveShareMenuDesc = "Save or Share",
+            authTitle = "Sign in to Learning Reason",
+            authSubtitle = "Sync your decompiled Smali/Java study sessions and AI Tutor notes privately across Android and PC.",
+            authFeatureSync = "Cloud sync between phone and PC",
+            authFeatureAi = "Save AI Tutor explanations alongside classes",
+            authFeaturePrivate = "Private per-account Firestore storage",
+            authGoogleButton = "Sign in with Google",
+            authSigningInText = "Signing in...",
+            signOutLabel = "Sign Out",
+            saveCloudChip = "Save to Cloud",
+            savedCloudSuccess = "Synced to Cloud!",
+            savedCloudError = "Cloud save failed.",
+            cloudSessionsTitle = "Cloud Study Sessions",
+            noCloudSessionsText = "No cloud study sessions saved yet. Tap 'Save to Cloud' in the Inspector to back up Java, Smali, and AI notes.",
+            cloudAiNotesBadge = "AI Notes",
+            cloudSyncingText = "Syncing with Cloud..."
         )
     }
 }

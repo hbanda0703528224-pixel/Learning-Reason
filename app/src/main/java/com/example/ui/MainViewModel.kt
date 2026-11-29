@@ -1,18 +1,21 @@
 package com.example.ui
 
-import android.app.Application
 import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
-import androidx.lifecycle.AndroidViewModel
+import android.util.Log
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiTutorFocus
 import com.example.ai.CodeTutorRepository
+import com.example.data.CloudStudyRepository
+import com.example.data.CloudStudySession
+import com.example.data.FileStorageHelper
 import com.example.data.PreferencesRepository
 import com.example.data.StudySamples
 import com.example.data.UserSettings
 import com.example.engine.BatchDecompileQueueManager
 import com.example.engine.BatchNotificationHelper
+import com.example.engine.CodeAnalyzer
 import com.example.engine.QueuedFileSource
 import com.example.engine.SmaliToJavaEngine
 import com.example.model.AppLanguage
@@ -21,7 +24,10 @@ import com.example.model.BatchQueueState
 import com.example.model.ConversionResult
 import com.example.model.DecompiledClassItem
 import com.example.model.RecentFileRecord
+import com.example.model.SourceFormat
 import com.example.model.StudySample
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,12 +35,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 
 sealed interface ConversionState {
     data object Idle : ConversionState
@@ -49,6 +57,12 @@ sealed interface AiTutorState {
     data class Streaming(val text: String, val focus: AiTutorFocus) : AiTutorState
     data class Success(val text: String, val focus: AiTutorFocus) : AiTutorState
     data class Error(val message: String, val focus: AiTutorFocus) : AiTutorState
+}
+
+sealed interface CloudSyncUiState {
+    data object Loading : CloudSyncUiState
+    data class Success(val sessions: List<CloudStudySession>) : CloudSyncUiState
+    data class Error(val message: String) : CloudSyncUiState
 }
 
 enum class InspectorTab {
@@ -76,18 +90,41 @@ data class MainUiState(
     val inlineSmaliText: String = "",
     val showPasteDialog: Boolean = false,
     val pasteInitialText: String = "",
-    val lastSourceFilePath: String? = null
+    val lastSourceFilePath: String? = null,
+    val isSavingToCloud: Boolean = false,
+    val activeCloudSessionId: String? = null
 )
 
-class MainViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val prefsRepo = PreferencesRepository(application.applicationContext)
+class MainViewModel(
+    private val prefsRepo: PreferencesRepository,
+    private val cloudRepo: CloudStudyRepository,
+    private val fileStorage: FileStorageHelper,
+    private val currentUserId: String,
+    private val firebaseUser: FirebaseUser?
+) : ViewModel() {
 
     val settings: StateFlow<UserSettings> = prefsRepo.settingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = UserSettings()
     )
+
+    val cloudSessionsState: StateFlow<CloudSyncUiState> = cloudRepo.observeStudySessions(currentUserId)
+        .map<List<CloudStudySession>, CloudSyncUiState> { CloudSyncUiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            Log.w(TAG, "Error observing cloud sessions", rootError)
+            emit(CloudSyncUiState.Error(rootError.localizedMessage ?: "Failed to sync cloud sessions"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = CloudSyncUiState.Loading
+        )
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -100,6 +137,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var aiJob: Job? = null
 
     val samples: List<StudySample> = StudySamples.samples
+
+    init {
+        if (firebaseUser != null) {
+            viewModelScope.launch {
+                val langCode = prefsRepo.settingsFlow.first().language.code
+                cloudRepo.syncUserProfile(firebaseUser, langCode)
+            }
+        }
+    }
 
     fun consumeInspectorNavigationEvent() {
         _navigateToInspectorEvent.value = false
@@ -122,6 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             prefsRepo.setLanguage(next)
+            cloudRepo.updatePreferredLanguage(next.code)
         }
     }
 
@@ -188,7 +235,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val idx = currentResult.classes.indexOfFirst { it.id == classId }
         if (idx >= 0) {
             aiJob?.cancel()
-            _uiState.update { it.copy(selectedClassIndex = idx, aiTutorState = AiTutorState.Idle) }
+            _uiState.update {
+                it.copy(
+                    selectedClassIndex = idx,
+                    aiTutorState = AiTutorState.Idle,
+                    activeCloudSessionId = null
+                )
+            }
         }
     }
 
@@ -206,13 +259,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?: success.result.classes.firstOrNull()
     }
 
+    fun saveCurrentClassToCloud(onComplete: (Result<String>) -> Unit) {
+        val result = (_uiState.value.conversionState as? ConversionState.Success)?.result ?: return
+        val cls = currentSelectedClass() ?: return
+        val currentAiNotes = when (val ai = _uiState.value.aiTutorState) {
+            is AiTutorState.Success -> ai.text
+            is AiTutorState.Streaming -> ai.text
+            else -> null
+        }
+
+        _uiState.update { it.copy(isSavingToCloud = true) }
+        viewModelScope.launch {
+            val outcome = cloudRepo.saveStudySession(
+                fileName = result.sourceName,
+                sourceFormat = result.sourceFormat,
+                classCount = result.classes.size,
+                decompiledClass = cls,
+                aiNotes = currentAiNotes
+            )
+            _uiState.update { state ->
+                state.copy(
+                    isSavingToCloud = false,
+                    activeCloudSessionId = outcome.getOrNull() ?: state.activeCloudSessionId
+                )
+            }
+            onComplete(outcome)
+        }
+    }
+
+    fun openCloudSession(session: CloudStudySession) {
+        aiJob?.cancel()
+        val isNy = settings.value.language == AppLanguage.CHICHEWA
+        val format = SourceFormat.entries.firstOrNull { it.name == session.sourceFormat } ?: SourceFormat.SMALI
+        val findings = CodeAnalyzer.analyzeClass(
+            fullName = session.className,
+            simpleName = session.simpleName,
+            rawName = null,
+            javaCode = session.javaCode,
+            smaliCode = session.smaliCode,
+            isChichewa = isNy
+        )
+        val opcodes = CodeAnalyzer.extractOpcodesUsed(session.smaliCode)
+        val methodCount = Regex("^\\.method\\b", RegexOption.MULTILINE).findAll(session.smaliCode).count()
+        val restoredClass = DecompiledClassItem(
+            id = session.id.ifEmpty { session.className },
+            fullName = session.className,
+            simpleName = session.simpleName,
+            packageName = session.packageName,
+            obfuscatedAlias = null,
+            javaCode = session.javaCode,
+            smaliCode = session.smaliCode,
+            findings = findings,
+            opcodes = opcodes,
+            methodCount = methodCount
+        )
+        val restoredResult = ConversionResult(
+            sourceName = session.fileName,
+            sourceFormat = format,
+            classes = listOf(restoredClass),
+            deobfuscationEnabled = settings.value.deobfuscationEnabled,
+            durationMs = 0L
+        )
+        val restoredAiState = if (!session.aiNotes.isNullOrBlank()) {
+            AiTutorState.Success(session.aiNotes, AiTutorFocus.EXECUTION_FLOW)
+        } else {
+            AiTutorState.Idle
+        }
+        _uiState.update {
+            it.copy(
+                conversionState = ConversionState.Success(restoredResult),
+                aiTutorState = restoredAiState,
+                selectedClassIndex = 0,
+                activeTab = InspectorTab.JAVA,
+                classSearchQuery = "",
+                codeSearchQuery = "",
+                lastSourceFilePath = null,
+                activeCloudSessionId = session.id
+            )
+        }
+        _navigateToInspectorEvent.value = true
+    }
+
+    fun deleteCloudSession(sessionId: String, onComplete: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = cloudRepo.deleteStudySession(sessionId)
+            if (_uiState.value.activeCloudSessionId == sessionId && res.isSuccess) {
+                _uiState.update { it.copy(activeCloudSessionId = null) }
+            }
+            onComplete(res)
+        }
+    }
+
     fun openStudySample(sample: StudySample, autoExplainWithAi: Boolean = false) {
         viewModelScope.launch {
-            val context = getApplication<Application>()
-            val recentDir = File(context.filesDir, "recent").apply { mkdirs() }
-            val targetFile = File(recentDir, "${System.currentTimeMillis()}_${sample.fileName}")
-            withContext(Dispatchers.IO) {
-                targetFile.writeText(sample.smaliContent)
+            val targetFile = withContext(Dispatchers.IO) {
+                fileStorage.createRecentFile(sample.fileName, sample.smaliContent)
             }
             convertLocalFile(
                 file = targetFile,
@@ -247,11 +388,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         closePasteDialog()
         viewModelScope.launch {
-            val context = getApplication<Application>()
-            val recentDir = File(context.filesDir, "recent").apply { mkdirs() }
-            val targetFile = File(recentDir, "${System.currentTimeMillis()}_${sanitizeFileName(cleanName)}")
-            withContext(Dispatchers.IO) {
-                targetFile.writeText(smaliCode)
+            val targetFile = withContext(Dispatchers.IO) {
+                fileStorage.createRecentFile(cleanName, smaliCode)
             }
             convertLocalFile(
                 file = targetFile,
@@ -269,14 +407,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         closePasteDialog()
         viewModelScope.launch {
-            val context = getApplication<Application>()
-            val queueDir = File(context.filesDir, "batch_queue").apply { mkdirs() }
-            val targetFile = File(queueDir, "${System.currentTimeMillis()}_${sanitizeFileName(cleanName)}")
-            withContext(Dispatchers.IO) {
-                targetFile.writeText(smaliCode)
+            val targetFile = withContext(Dispatchers.IO) {
+                fileStorage.createQueuedFile(cleanName, smaliCode)
             }
             BatchDecompileQueueManager.enqueueFiles(
-                context = context,
+                context = fileStorage.appContextForBatch(),
                 sources = listOf(QueuedFileSource(displayName = cleanName, localFile = targetFile)),
                 deobfuscate = settings.value.deobfuscationEnabled,
                 isChichewa = settings.value.language == AppLanguage.CHICHEWA
@@ -287,25 +422,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun queueUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            val context = getApplication<Application>()
-            val queueDir = File(context.filesDir, "batch_queue").apply { mkdirs() }
             val sources = withContext(Dispatchers.IO) {
                 uris.mapIndexedNotNull { idx, uri ->
-                    val displayName = resolveDisplayName(uri) ?: "queued_${idx + 1}.smali"
-                    val outFile = File(queueDir, "${System.currentTimeMillis()}_${idx}_${sanitizeFileName(displayName)}")
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            FileOutputStream(outFile).use { output ->
-                                input.copyTo(output)
-                            }
-                        } ?: error("Unavailable stream")
-                        QueuedFileSource(displayName = displayName, localFile = outFile)
-                    }.getOrNull()
+                    val displayName = fileStorage.resolveDisplayName(uri) ?: "queued_${idx + 1}.smali"
+                    val outFile = fileStorage.copyUriToQueue(uri, displayName, idx)
+                    outFile?.let { QueuedFileSource(displayName = displayName, localFile = it) }
                 }
             }
             if (sources.isNotEmpty()) {
                 BatchDecompileQueueManager.enqueueFiles(
-                    context = context,
+                    context = fileStorage.appContextForBatch(),
                     sources = sources,
                     deobfuscate = settings.value.deobfuscationEnabled,
                     isChichewa = settings.value.language == AppLanguage.CHICHEWA
@@ -326,7 +452,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 activeTab = InspectorTab.JAVA,
                 classSearchQuery = "",
                 codeSearchQuery = "",
-                lastSourceFilePath = item.cachedFilePath
+                lastSourceFilePath = item.cachedFilePath,
+                activeCloudSessionId = null
             )
         }
         _navigateToInspectorEvent.value = true
@@ -347,7 +474,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 selectedClassIndex = 0,
                 activeTab = InspectorTab.JAVA,
                 classSearchQuery = "",
-                codeSearchQuery = ""
+                codeSearchQuery = "",
+                activeCloudSessionId = null
             )
         }
         _navigateToInspectorEvent.value = true
@@ -395,6 +523,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(aiTutorState = AiTutorState.Streaming(streamed, focus)) }
                 }
                 _uiState.update { it.copy(aiTutorState = AiTutorState.Success(latestText, focus)) }
+
+                val cloudId = _uiState.value.activeCloudSessionId
+                if (!cloudId.isNullOrBlank() && latestText.isNotBlank()) {
+                    cloudRepo.updateAiNotes(cloudId, latestText)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -453,9 +586,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun processUri(uri: Uri) {
         viewModelScope.launch {
-            val context = getApplication<Application>()
             val isNy = settings.value.language == AppLanguage.CHICHEWA
-            val displayName = resolveDisplayName(uri) ?: "shared_file.smali"
+            val displayName = fileStorage.resolveDisplayName(uri) ?: "shared_file.smali"
             aiJob?.cancel()
             _uiState.update {
                 it.copy(
@@ -464,24 +596,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     selectedClassIndex = 0,
                     activeTab = InspectorTab.JAVA,
                     classSearchQuery = "",
-                    codeSearchQuery = ""
+                    codeSearchQuery = "",
+                    activeCloudSessionId = null
                 )
             }
             _navigateToInspectorEvent.value = true
 
+            val errorMsg = if (isNy) {
+                "Zakanika kutsegula fayilo kuchokera ku URI."
+            } else {
+                "Unable to open input stream for file."
+            }
             val copiedFile = withContext(Dispatchers.IO) {
                 runCatching {
-                    val recentDir = File(context.filesDir, "recent").apply { mkdirs() }
-                    val safeName = sanitizeFileName(displayName)
-                    val outFile = File(recentDir, "${System.currentTimeMillis()}_$safeName")
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(outFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    } ?: error(
-                        if (isNy) "Zakanika kutsegula fayilo kuchokera ku URI." else "Unable to open input stream for file."
-                    )
-                    outFile
+                    fileStorage.copyUriToRecent(uri, displayName, errorMsg)
                 }
             }
 
@@ -529,7 +657,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 activeTab = if (autoExplainWithAi) InspectorTab.AI_TUTOR else InspectorTab.JAVA,
                 classSearchQuery = "",
                 codeSearchQuery = "",
-                lastSourceFilePath = file.absolutePath
+                lastSourceFilePath = file.absolutePath,
+                activeCloudSessionId = null
             )
         }
         _navigateToInspectorEvent.value = true
@@ -537,11 +666,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    val context = getApplication<Application>()
-                    val workDir = File(context.cacheDir, "decompile_work").apply {
-                        if (exists()) deleteRecursively()
-                        mkdirs()
-                    }
+                    val workDir = fileStorage.freshWorkDir()
                     SmaliToJavaEngine.convertFile(
                         inputFile = file,
                         workDir = workDir,
@@ -591,22 +716,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun resolveDisplayName(uri: Uri): String? {
-        val context = getApplication<Application>()
-        if (uri.scheme == "content") {
-            runCatching {
-                context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (cursor.moveToFirst() && idx != -1) {
-                        return cursor.getString(idx)
-                    }
-                }
-            }
-        }
-        return uri.lastPathSegment?.substringAfterLast('/')
+    override fun onCleared() {
+        super.onCleared()
+        aiJob?.cancel()
     }
 
-    private fun sanitizeFileName(name: String): String {
-        return name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    private companion object {
+        const val TAG = "MainVM"
+        const val STOP_TIMEOUT_MILLIS = 5_000L
     }
 }

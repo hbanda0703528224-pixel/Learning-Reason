@@ -27,10 +27,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -96,6 +99,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.CloudStudySession
 import com.example.data.LibraryCodeSample
 import com.example.data.UserSettings
 import com.example.model.AppLanguage
@@ -105,6 +109,7 @@ import com.example.model.BatchQueueState
 import com.example.model.RecentFileRecord
 import com.example.model.StudySample
 import com.example.ui.AppStrings
+import com.example.ui.CloudSyncUiState
 import com.example.ui.HomeTab
 import com.example.ui.theme.CodePaletteDark
 import com.example.ui.theme.CodePaletteLight
@@ -121,6 +126,8 @@ fun HomeScreen(
     libraryItems: List<LibraryCodeSample>,
     activeHomeTab: HomeTab,
     batchState: BatchQueueState,
+    cloudSessionsState: CloudSyncUiState,
+    userDisplayLabel: String,
     snackbarHostState: SnackbarHostState,
     inlineSmaliText: String,
     showPasteDialog: Boolean,
@@ -146,9 +153,15 @@ fun HomeScreen(
     onSelectRecent: (RecentFileRecord) -> Unit,
     onDeleteRecent: (RecentFileRecord) -> Unit,
     onClearHistory: () -> Unit,
+    onSelectCloudSession: (CloudStudySession) -> Unit,
+    onDeleteCloudSession: (CloudStudySession) -> Unit,
     onToggleLanguage: () -> Unit,
-    onToggleDeobfuscation: () -> Unit
+    onToggleDeobfuscation: () -> Unit,
+    onSignOutClick: () -> Unit
 ) {
+    val cloudCount = (cloudSessionsState as? CloudSyncUiState.Success)?.sessions?.size ?: 0
+    val totalSavedBadgeCount = cloudCount + settings.recentFiles.size
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isDesktopWidth = maxWidth >= 840.dp
 
@@ -207,7 +220,7 @@ fun HomeScreen(
                                 onClick = onToggleLanguage,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .padding(end = 8.dp)
+                                    .padding(end = 4.dp)
                                     .minimumInteractiveComponentSize()
                                     .testTag("language_toggle_button")
                             ) {
@@ -220,6 +233,18 @@ fun HomeScreen(
                                 Text(
                                     text = settings.language.label,
                                     style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                            IconButton(
+                                onClick = onSignOutClick,
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("sign_out_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = "${strings.signOutLabel} ($userDisplayLabel)"
                                 )
                             }
                         },
@@ -316,9 +341,9 @@ fun HomeScreen(
                                 icon = {
                                     BadgedBox(
                                         badge = {
-                                            if (settings.recentFiles.isNotEmpty()) {
+                                            if (totalSavedBadgeCount > 0) {
                                                 Badge {
-                                                    Text("${settings.recentFiles.size}")
+                                                    Text("$totalSavedBadgeCount")
                                                 }
                                             }
                                         }
@@ -386,8 +411,8 @@ fun HomeScreen(
                             icon = {
                                 BadgedBox(
                                     badge = {
-                                        if (settings.recentFiles.isNotEmpty()) {
-                                            Badge { Text("${settings.recentFiles.size}") }
+                                        if (totalSavedBadgeCount > 0) {
+                                            Badge { Text("$totalSavedBadgeCount") }
                                         }
                                     }
                                 ) {
@@ -454,6 +479,10 @@ fun HomeScreen(
                                 settings = settings,
                                 strings = strings,
                                 samples = samples,
+                                userDisplayLabel = userDisplayLabel,
+                                cloudSessionsState = cloudSessionsState,
+                                onSelectCloudSession = onSelectCloudSession,
+                                onDeleteCloudSession = onDeleteCloudSession,
                                 onSelectRecent = onSelectRecent,
                                 onDeleteRecent = onDeleteRecent,
                                 onClearHistory = onClearHistory,
@@ -652,6 +681,10 @@ private fun SavedSessionsTabContent(
     settings: UserSettings,
     strings: AppStrings,
     samples: List<StudySample>,
+    userDisplayLabel: String,
+    cloudSessionsState: CloudSyncUiState,
+    onSelectCloudSession: (CloudStudySession) -> Unit,
+    onDeleteCloudSession: (CloudStudySession) -> Unit,
     onSelectRecent: (RecentFileRecord) -> Unit,
     onDeleteRecent: (RecentFileRecord) -> Unit,
     onClearHistory: () -> Unit,
@@ -669,6 +702,116 @@ private fun SavedSessionsTabContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = strings.cloudSessionsTitle,
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = userDisplayLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        when (cloudSessionsState) {
+            CloudSyncUiState.Loading -> {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = strings.cloudSyncingText,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            is CloudSyncUiState.Error -> {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = cloudSessionsState.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            is CloudSyncUiState.Success -> {
+                if (cloudSessionsState.sessions.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = strings.noCloudSessionsText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(cloudSessionsState.sessions, key = { "cloud_${it.id}" }) { session ->
+                        CloudStudySessionCard(
+                            session = session,
+                            strings = strings,
+                            onClick = { onSelectCloudSession(session) },
+                            onDelete = { onDeleteCloudSession(session) }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -737,6 +880,102 @@ private fun SavedSessionsTabContent(
         }
 
         item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun CloudStudySessionCard(
+    session: CloudStudySession,
+    strings: AppStrings,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val dateLabel = remember(session.updatedAt, session.createdAt) {
+        val ts = session.updatedAt ?: session.createdAt
+        if (ts != null) {
+            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(ts.toDate())
+        } else {
+            strings.cloudSyncingText
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag("cloud_session_card_${session.simpleName}")
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = session.simpleName.ifBlank { session.fileName },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!session.aiNotes.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = strings.cloudAiNotesBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "${session.fileName} • ${session.findingsCount} ${strings.findingsCountLabel} • $dateLabel",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("delete_cloud_${session.simpleName}")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = strings.deleteHistoryDesc,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
     }
 }
 

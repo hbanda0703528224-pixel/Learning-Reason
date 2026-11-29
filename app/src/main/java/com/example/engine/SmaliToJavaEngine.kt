@@ -166,6 +166,7 @@ object SmaliToJavaEngine {
             isDeobfuscationOn = deobfuscate
             isShowInconsistentCode = true
             isUseImports = true
+            isSkipResources = true
             threadsCount = 2
         }
 
