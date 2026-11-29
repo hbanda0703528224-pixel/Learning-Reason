@@ -1,0 +1,6 @@
+{
+  "name": "Learning Reason",
+  "description": "Educational Smali to Java decompiler and code study tool supporting .smali, .dex, and .apk files from file managers like MT Manager.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
